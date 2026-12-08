@@ -1,3 +1,4 @@
+-
 # Hybrid Music Recommendation Pipeline
 
 사용자의 음원 재생 이력과 트랙의 오디오 특성을 결합해 개인화 추천을 만드는 Python 프로젝트입니다. 재생 횟수를 이용한 **Implicit ALS 협업 필터링**과 오디오 특성 기반 **콘텐츠 유사도**를 계산한 다음, 두 점수를 결합해 사용자별 추천 결과를 생성합니다.
@@ -133,6 +134,12 @@ python Modeling_hybrid_filtering.py
 | `eda_outputs/` | 데이터 탐색 그래프 |
 
 최종 사용자 추천 결과는 `results/hybrid_top10_per_user.csv`입니다. Excel에서 열면 `user_id`, `track_id`, ALS `score`, 콘텐츠 `similarity`, 결합 점수 `final_score`를 확인할 수 있습니다. `top10_per_track_final.csv`는 **트랙별 비슷한 트랙 목록**으로, 사용자별 최종 추천 파일과 용도가 다릅니다.
+
+### 하이브리드 추천 결과 예시
+
+아래 이미지는 하이브리드 추천 결과를 스프레드시트로 확인한 화면입니다. 사용자별 추천 항목과 ALS 점수, 콘텐츠 유사도, 최종 결합 점수를 볼 수 있습니다.
+
+![하이브리드 추천 결과 예시](assets/hybrid-recommendation-demo.png)
 
 ## 모델 설정 및 재현성
 
