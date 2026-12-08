@@ -139,7 +139,8 @@ python Modeling_hybrid_filtering.py
 
 아래 이미지는 하이브리드 추천 결과를 스프레드시트로 확인한 화면입니다. 사용자별 추천 항목과 ALS 점수, 콘텐츠 유사도, 최종 결합 점수를 볼 수 있습니다.
 
-![하이브리드 추천 결과 예시](assets/hybrid-recommendation-demo.png)
+<img width="770" height="788" alt="hybrid-recommendation-demo" src="https://github.com/user-attachments/assets/06185401-27d6-42d5-9c0f-9d3ea78c6d9c" />
+
 
 ## 모델 설정 및 재현성
 
