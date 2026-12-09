@@ -1,174 +1,163 @@
+-
 # Hybrid Music Recommendation Pipeline
 
-음원 재생 이력과 오디오 특성을 이용해 개인화 음악 추천을 생성하는 Python 프로젝트입니다. 사용자–트랙 재생 횟수에 기반한 **Implicit ALS 협업 필터링**과 트랙 오디오 특성의 **콘텐츠 기반 유사도**를 각각 계산한 뒤, 두 점수를 결합해 사용자별 Top-10 추천을 생성합니다.
-
-> **데이터 안내:** 저장소의 `context_content_features.csv`는 파이프라인 동작 점검을 위해 생성한 합성 테스트 데이터입니다. 실제 서비스 음원 데이터나 실제 이용자의 재생 기록이 아닙니다. 따라서 현재 저장소에서 실행되는 결과는 추천 파이프라인의 동작 예시이며, 실제 사용자 취향에 대한 성능 검증 결과로 해석하면 안 됩니다.
+사용자의 음원 재생 이력과 트랙의 오디오 특성을 결합해 개인화 추천을 만드는 Python 프로젝트입니다. 재생 횟수를 이용한 **Implicit ALS 협업 필터링**과 오디오 특성 기반 **콘텐츠 유사도**를 계산한 다음, 두 점수를 결합해 사용자별 추천 결과를 생성합니다.
 
 ## 프로젝트 흐름
 
-1. 원본 CSV의 구조·결측치·분포·이상치·시간대별 이벤트를 탐색합니다.
-2. 타임스탬프 기준으로 데이터를 분리하고 학습 세트에서 전처리 기준을 계산합니다.
-3. 재생 이력으로 사용자별 ALS 추천을 생성합니다.
-4. 오디오 특성으로 트랙별 유사곡을 계산합니다.
-5. 두 추천 결과를 결합해 최종 사용자별 Top-10을 저장합니다.
+1. 입력 CSV의 구조, 결측치, 수치 분포, 이상치와 시간대별 이벤트를 탐색합니다.
+2. 최신 연도의 월별 데이터를 분리하고 학습 세트에 맞춰 전처리 기준을 계산합니다.
+3. 사용자–트랙 재생 횟수로 ALS 추천 점수를 계산합니다.
+4. 트랙의 오디오 특성으로 유사 트랙을 찾습니다.
+5. ALS와 콘텐츠 점수를 결합해 하이브리드 사용자 추천 결과를 저장합니다.
 
 ## 주요 기능
 
-- 타임스탬프 열(`created_at`, `timestamp`, `time`, `ts`) 자동 탐색
-- 가장 최신 연도의 1~10월 데이터를 학습, 11월 데이터를 최신 DB, 12월 데이터를 테스트로 분리
-- 결측률이 50% 이상인 비식별 특성 열 제거
-- 학습 데이터에서 계산한 중앙값·최빈값 결측 대체, 1·99 백분위 윈저라이징, Robust scaling
-- 사용자–트랙 재생 횟수 기반 Implicit ALS Top-10 추천
-- 오디오 특성 9개를 활용한 cosine distance 기반 트랙별 유사곡 추천
-- ALS 점수와 콘텐츠 유사도 점수를 기본 가중치 0.7:0.3으로 결합
-- 대규모 유사도 행렬 전체를 만들지 않고 최근접 이웃을 계산
+- CSV에서 `created_at`, `timestamp`, `time`, `ts` 중 타임스탬프 열을 찾아 날짜 형식으로 변환합니다.
+- 입력 데이터에서 최대 50,000행을 고정 시드로 샘플링하고, 사용자·트랙별 행 수를 `play_count`로 집계합니다. 재생 횟수는 최대 20으로 제한합니다.
+- 중복 `track_id`를 정리한 뒤 최신 연도의 1~10월 데이터에서 최대 10,000행을 학습용으로, 11월과 12월에서 각각 최대 2,000행을 추출해 저장합니다.
+- 학습 데이터에서 결측률이 50% 이상인 일반 특성 열을 제외하고, 수치형 결측값은 중앙값, 범주형 결측값은 최빈값으로 대체합니다.
+- 학습 데이터에서 수치형 특성의 윈저라이징 경계와 Robust scaling 기준(중앙값·IQR)을 계산해 분할 데이터에 적용합니다. 0~1 범위로 판별된 수치형 특성은 해당 범위로 제한합니다.
+- `implicit`의 ALS로 재생 이력을 학습하고 사용자별 추천 후보와 점수를 계산합니다. 잠재 요인 64개, `alpha=40`, 정규화 0.1, 15회 반복을 사용합니다.
+- danceability, energy, valence 등 9개 오디오 특성을 행 단위 L2 정규화하고 cosine distance 기반 최근접 이웃으로 트랙별 유사 트랙을 찾습니다. 자기 자신과 유사도 0 이하인 결과는 제외합니다.
+- ALS 점수와 콘텐츠 유사도를 각각 최댓값 기준으로 정규화한 뒤 0.7:0.3 가중치로 결합하고, `final_score`가 높은 순서로 사용자별 최대 10개 행을 저장합니다.
 
-## 저장소 구성
+## 사용 기술
 
-| 파일 | 설명 |
+### Language & Data Processing
+
+- **Python 3.10+**: 데이터 탐색, 전처리, 추천 모델 실행을 위한 스크립트를 구성합니다. (`data_exploration.py`에서 `str | None` 형식 표기를 사용합니다.)
+- **Pandas**: CSV 입출력, 샘플링, 사용자·트랙별 집계, 날짜 기준 분할, 결측값 처리 및 결과 병합에 사용합니다.
+- **NumPy**: 수치형 데이터 처리, 백분위수 계산, L2 정규화와 벡터 연산에 사용합니다.
+- **SciPy Sparse Matrix**: ALS 입력인 사용자-트랙 행렬을 `csr_matrix`로 저장합니다.
+
+### Recommendation Models
+
+- **Implicit ALS (`implicit`)**: 재생 횟수를 암시적 피드백으로 사용합니다. 코드에서는 관측된 상호작용 값에 `alpha`를 곱한 뒤 1을 더해 신뢰도 가중치를 구성하고, 64차원 잠재 요인을 학습합니다.
+- **Content-Based Filtering (`scikit-learn`)**: 9개 오디오 특성을 행 단위 L2 정규화한 뒤 `NearestNeighbors(metric="cosine", algorithm="brute")`로 트랙별 최근접 이웃을 계산합니다.
+- **Hybrid Ranking**: ALS 점수와 콘텐츠 유사도를 각각 열의 최댓값으로 나누어 정규화하고, 기본 가중치 `0.7 : 0.3`으로 결합해 `final_score`를 계산합니다.
+
+### Preprocessing & Analysis
+
+- **시간 기준 분할**: 가장 최신 연도에서 1~10월, 11월, 12월 데이터를 각각 학습·최신 DB·테스트 샘플로 저장합니다.
+- **결측값 및 이상치 처리**: 학습 데이터에서 수치형 중앙값·범주형 최빈값 대체값, 1·99 백분위 윈저라이징 경계, Robust scaling 기준을 계산합니다.
+- **Matplotlib**: 수치 특성 히스토그램·박스플롯과 월별·시간대별 이벤트 분포를 시각화합니다.
+- **tqdm**: 콘텐츠 유사 트랙 및 ALS 사용자 추천 진행률을 표시합니다.
+
+### 성능 관련 구현
+
+- ALS 입력 행렬은 희소 CSR 형식으로 저장합니다.
+- ALS 추천은 최대 1,024명씩 묶어 계산합니다.
+- 콘텐츠 모델은 전체 트랙 간 유사도 행렬을 만들지 않고, 각 트랙의 최근접 이웃 결과만 계산합니다.
+- EDA 그래프는 옵션에 따라 `eda_outputs/`에 저장할 수 있습니다.
+
+### 설치 패키지 및 버전
+
+| 패키지 | 버전 범위 | 용도 |
+|---|---:|---|
+| `implicit` | `>=0.7,<1` | ALS 협업 필터링 |
+| `matplotlib` | `>=3.8,<4` | EDA 시각화 |
+| `numpy` | `>=1.26,<3` | 수치 연산 |
+| `pandas` | `>=2.1,<3` | CSV 및 데이터 처리 |
+| `scikit-learn` | `>=1.4,<2` | 최근접 이웃 및 cosine 거리 |
+| `scipy` | `>=1.11,<2` | 희소 행렬 |
+| `tqdm` | `>=4.66,<5` | 진행률 표시 |
+
+## 저장소 파일
+
+| 파일 | 역할 |
 |---|---|
-| `data_exploration.py` | CSV 구조, 결측률, 수치 통계, 이상치, 월별·시간대별 분포를 탐색하고 그래프 생성 |
-| `preprocessing.py` | 입력 데이터 샘플링, 상호작용 생성, 시간 분할, 전처리 및 CSV 저장 |
-| `Modeling_model_based.py` | Implicit ALS 학습 및 사용자별 Top-10 추천 |
-| `Modeling_content_based.py` | 오디오 특성 기반 트랙별 Top-10 유사곡 계산 |
-| `Modeling_hybrid_filtering.py` | ALS·콘텐츠 추천 결과 결합 및 최종 Top-10 저장 |
-| `context_content_features.csv` | 파이프라인 확인용 합성 입력 데이터 |
+| `data_exploration.py` | 데이터 구조·결측·통계·이상치·시간 분포 분석 및 그래프 저장 |
+| `preprocessing.py` | 샘플링, 사용자-트랙 재생 횟수 집계, 시간 분리 및 전처리 |
+| `Modeling_model_based.py` | ALS 학습 및 사용자별 추천 생성 |
+| `Modeling_content_based.py` | 트랙별 유사곡 계산 |
+| `Modeling_hybrid_filtering.py` | ALS와 콘텐츠 결과 결합 |
+| `context_content_features.csv` | 합성 테스트 입력 데이터 |
 
-## 사용 패키지
+## 설치
 
-코드는 다음 패키지를 사용합니다. 현재 저장소에 잠금 파일(`requirements.txt`)이 포함되어 있지 않아 **실제 개발 환경에서 설치·검증된 패키지 버전을 특정할 수 없습니다.** 아래 설치 명령은 호환 패키지를 설치하며, 실행 환경의 정확한 버전을 기록하려면 설치 후 `pip freeze` 결과를 별도 파일로 저장하세요.
-
-| 패키지 | 용도 |
-|---|---|
-| Python 3.10 이상 | 파이프라인 실행 환경 (`data_exploration.py`에서 Python 3.10의 타입 표기법 사용) |
-| pandas | CSV 입출력, 데이터 집계·분할·전처리 |
-| NumPy | 수치 연산, 배열 처리, 행 단위 L2 정규화 |
-| SciPy | ALS용 희소 CSR 행렬 생성 |
-| implicit | 암시적 피드백 ALS 모델 |
-| scikit-learn | cosine distance 기반 `NearestNeighbors` |
-| Matplotlib | EDA 그래프 |
-| tqdm | 추천 생성 진행률 표시 |
-
-## 설치 및 실행
-
-저장소를 내려받고 가상환경을 만든 뒤 패키지를 설치합니다.
+저장소를 내려받고 프로젝트 폴더로 이동한 뒤, 필요한 패키지를 설치합니다.
 
 ```bash
 git clone https://github.com/idilla/OS-TP.git
 cd OS-TP
-
-python -m venv .venv
-```
-
-가상환경을 활성화합니다.
-
-```bash
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-
-# macOS / Linux
-source .venv/bin/activate
-```
-
-필요한 패키지를 설치합니다.
-
-```bash
 python -m pip install --upgrade pip
-python -m pip install pandas numpy scipy implicit scikit-learn matplotlib tqdm
+python -m pip install "implicit>=0.7,<1" "matplotlib>=3.8,<4" "numpy>=1.26,<3" "pandas>=2.1,<3" "scikit-learn>=1.4,<2" "scipy>=1.11,<2" "tqdm>=4.66,<5"
 ```
 
-전체 파이프라인은 아래 순서대로 실행합니다. 모든 명령은 저장소 루트에서 실행합니다.
+## 실행 방법
+
+명령은 저장소 루트에서 아래 순서대로 실행합니다. 각 모델 스크립트는 이전 단계가 생성한 CSV를 입력으로 사용합니다.
 
 ```bash
-# 1. 원본 데이터 EDA 및 그래프 저장
+# 1) 데이터 탐색 및 그래프
 python data_exploration.py
 
-# 2. 데이터 분할 및 전처리
+# 2) 데이터 분할 및 전처리
 python preprocessing.py
 
-# 3. ALS 협업 필터링 추천
+# 3) ALS 사용자별 추천
 python Modeling_model_based.py
 
-# 4. 콘텐츠 기반 유사곡 계산
+# 4) 트랙별 콘텐츠 유사곡
 python Modeling_content_based.py
 
-# 5. 하이브리드 추천 생성
+# 5) 하이브리드 사용자 추천
 python Modeling_hybrid_filtering.py
 ```
 
-각 단계는 별도로 실행할 수 있지만, 모델링 스크립트는 앞 단계가 생성한 CSV를 필요로 합니다. 기본 입력·출력 경로는 각 스크립트 상단의 설정값을 따릅니다. 입력 파일의 위치를 바꾸는 경우 해당 경로 설정도 함께 수정하세요.
+기본 입력·출력 파일 경로와 모델 파라미터는 각 스크립트 상단에서 변경할 수 있습니다.
 
-## 입력 데이터 형식
+## 입력 데이터
 
-`context_content_features.csv`는 저장소 루트에서 읽습니다. 시간 분할 및 전처리에는 다음 열이 필요합니다.
+입력 파일은 저장소 루트의 `context_content_features.csv`입니다.
 
-- 필수 식별자: `user_id`, `track_id`
-- 필수 타임스탬프: `created_at`, `timestamp`, `time`, `ts` 중 하나
-- 콘텐츠 추천 특성: `danceability`, `energy`, `valence`, `acousticness`, `instrumentalness`, `tempo`, `loudness`, `liveness`, `speechiness`
+필수 열:
 
-콘텐츠 모델은 위 9개 특성 중 결측값이 있는 행을 제외합니다. ALS 상호작용은 입력 행을 사용자·트랙별로 집계해 `play_count`를 계산합니다.
+- 사용자 및 트랙: `user_id`, `track_id`
+- 타임스탬프: `created_at`, `timestamp`, `time`, `ts` 중 하나
+- 콘텐츠 오디오 특성: `danceability`, `energy`, `valence`, `acousticness`, `instrumentalness`, `tempo`, `loudness`, `liveness`, `speechiness`
 
-## 출력 파일
+콘텐츠 모델은 지정한 9개 특성에 결측값이 있는 행을 제외합니다. ALS 상호작용은 각 사용자·트랙 조합의 입력 행 수를 `play_count`로 집계합니다.
 
-실행 시 아래 디렉터리와 결과 파일이 생성됩니다. 생성물은 저장소의 Git 추적 대상에서 제외하는 것을 권장합니다.
+## 출력 파일과 데모
 
-| 경로 | 내용 |
+실행하면 다음 파일이 생성됩니다.
+
+| 파일 | 의미 |
 |---|---|
-| `ml_datasets/user_track_interactions.csv` | 사용자·트랙별 집계 재생 횟수 |
-| `ml_datasets/train_<연도>_01~10_sample.csv` | 학습용 원본 샘플 |
-| `ml_datasets/db_<연도>_11_sample.csv` | 11월 최신 DB 샘플 |
-| `ml_datasets/test_<연도>_12_sample.csv` | 12월 테스트 샘플 |
-| `ml_datasets/*after_preprocessing.csv` | 학습 기준을 적용한 전처리 데이터 |
-| `eda_outputs/` | EDA 히스토그램 및 분포 그래프 |
-| `results/als_top10_per_user.csv` | ALS 사용자별 추천 |
-| `results/top10_per_track_final.csv` | 트랙별 유사곡 |
-| `results/hybrid_top10_per_user.csv` | 최종 하이브리드 추천 |
+| `ml_datasets/user_track_interactions.csv` | 사용자·트랙별 재생 횟수 |
+| `ml_datasets/*after_preprocessing.csv` | 분할 데이터에 학습 기준을 적용한 결과 |
+| `results/als_top10_per_user.csv` | ALS 사용자별 추천 결과 |
+| `results/top10_per_track_final.csv` | 기준 트랙별 콘텐츠 유사 트랙 |
+| `results/hybrid_top10_per_user.csv` | ALS와 콘텐츠 점수를 결합한 사용자별 결과 |
+| `eda_outputs/` | 데이터 탐색 그래프 |
 
-## 데모 및 결과 확인
+최종 사용자 추천 결과는 `results/hybrid_top10_per_user.csv`입니다. Excel에서 열면 `user_id`, `track_id`, ALS `score`, 콘텐츠 `similarity`, 결합 점수 `final_score`를 확인할 수 있습니다. `top10_per_track_final.csv`는 **트랙별 비슷한 트랙 목록**으로, 사용자별 최종 추천 파일과 용도가 다릅니다.
 
-파이프라인 실행 후 결과를 CSV로 확인할 수 있습니다. 각 추천 파일은 추천 대상과 순위·점수를 포함합니다.
+### 하이브리드 추천 결과 예시
 
-- `results/als_top10_per_user.csv`: `user_id`, `track_id`, `rank_in_user`, `score`
-- `results/top10_per_track_final.csv`: `track_A`, `track_B`, `rank_in_A`, `similarity`
-- `results/hybrid_top10_per_user.csv`: ALS·콘텐츠 점수와 `final_score`
+아래 이미지는 하이브리드 추천 결과를 스프레드시트로 확인한 화면입니다. 사용자별 추천 항목과 ALS 점수, 콘텐츠 유사도, 최종 결합 점수를 볼 수 있습니다.
 
-GitHub에 표시되는 예시 결과나 실행 화면은 `results/` 폴더의 CSV를 생성한 다음 캡처해 README에 추가할 수 있습니다. 현재 README에는 별도 데모 이미지나 영상이 등록되어 있지 않습니다.
+<img width="770" height="788" alt="hybrid-recommendation-demo" src="https://github.com/user-attachments/assets/06185401-27d6-42d5-9c0f-9d3ea78c6d9c" />
 
-## 재현성과 설정
 
-- 전처리 샘플링과 ALS 학습의 random seed는 `42`입니다.
-- 전처리는 학습 데이터에서 결측 대체값, 윈저라이징 경계, Robust scaling 기준을 계산한 뒤 다른 분할에 적용합니다.
-- ALS 기본 설정: 잠재 요인 64개, 정규화 0.1, 신뢰도 가중치 `alpha=40`, 반복 15회, 추천 수 10개
-- 하이브리드 기본 가중치: ALS 0.7, 콘텐츠 0.3
-- 데이터 분할 연도와 샘플 크기는 입력 파일 및 `preprocessing.py` 상단 설정값에 따라 달라집니다.
+## 모델 설정 및 재현성
 
-정확한 패키지 버전을 재현하려면 사용한 환경에서 다음을 실행하고 결과를 `requirements.txt`로 저장하세요.
-
-```bash
-python --version
-python -m pip freeze > requirements.txt
-```
-
-다른 환경에서는 고정된 패키지 버전을 다음과 같이 설치할 수 있습니다.
-
-```bash
-python -m pip install -r requirements.txt
-```
+- 고정 random seed: `42`
+- ALS 잠재 요인: 64
+- ALS 정규화: 0.1
+- ALS 신뢰도 가중치: `alpha=40`
+- ALS 학습 반복: 15회
+- 하이브리드 점수 가중치: ALS 0.7, 콘텐츠 0.3
+- 추천 개수: 사용자별 및 트랙별 Top-10
 
 ## 참고 자료
 
-- [Implicit 라이브러리 문서](https://github.com/benfred/implicit)
-- [scikit-learn NearestNeighbors 문서](https://scikit-learn.org/stable/modules/generated/sklearn.neighbors.NearestNeighbors.html)
-- [SciPy sparse matrix 문서](https://docs.scipy.org/doc/scipy/reference/sparse.html)
+- [implicit 문서 및 소스 코드](https://github.com/benfred/implicit)
+- [scikit-learn NearestNeighbors](https://scikit-learn.org/stable/modules/generated/sklearn.neighbors.NearestNeighbors.html)
+- [SciPy sparse matrix](https://docs.scipy.org/doc/scipy/reference/sparse.html)
 - [pandas 문서](https://pandas.pydata.org/docs/)
 - [NumPy 문서](https://numpy.org/doc/)
 - [Matplotlib 문서](https://matplotlib.org/stable/)
 - [tqdm 문서](https://tqdm.github.io/)
-
-## 협업 및 변경 이력
-
-프로젝트의 소스 코드는 GitHub 저장소에서 관리합니다. 작업은 기능별 브랜치에서 진행하고, 변경 사항은 Pull Request 검토·승인 후 `main` 브랜치에 반영합니다. 커밋과 병합 기록은 저장소의 GitHub commit history에서 확인할 수 있습니다.
-
-## 라이선스
-
-현재 저장소에 별도 라이선스 파일이 등록되어 있지 않습니다.
